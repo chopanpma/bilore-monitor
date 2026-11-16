@@ -8,6 +8,7 @@ pub mod globex;
 pub mod half_back;
 pub mod levels;
 pub mod live_signal;
+pub mod pause_limits;
 pub mod period_agg;
 pub mod priorpoc;
 pub mod profile_fade;

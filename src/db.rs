@@ -309,6 +309,18 @@ pub async fn last_rth_volume_profile(
 
 /// MON-021: today's realized dollars per strategy from live_orders in one
 /// execution mode ("paper" / "live") — the SYS-001 / SYS-010 cap inputs.
+/// MON-029: a strategy's resolved shadow trades (won, lost, expired) in
+/// order, as (session_date, pnl_dollars), for its pause limits.
+pub async fn fetch_pause_record(pool: &PgPool, strategy: &str) -> Result<Vec<(NaiveDate, f64)>> {
+    Ok(sqlx::query_as(
+        "SELECT session_date, COALESCE(pnl_dollars, 0)::float8 FROM shadow_trades_v2 \
+         WHERE strategy = $1 AND outcome IN ('won', 'lost', 'expired') ORDER BY session_date, signal_at, id",
+    )
+    .bind(strategy)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// MON-026: every executed order with its shadow trade's outcome, for the
 /// summary's shadow vs paper/live section.
 pub async fn fetch_exec_pairs(pool: &PgPool) -> Result<Vec<crate::exec_compare::Pair>> {

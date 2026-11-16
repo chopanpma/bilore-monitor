@@ -1412,3 +1412,45 @@ spec MON-028 {
     # delegates: half_back::tests::a_restart_restores_the_used_directions
   }
 }
+
+decision MON-029 "Pause limits: the daily summary checks each strategy with limits against its backtest's own worst case — drawdown from the peak and losing weeks in a row — and says when to pause it" {
+  status: accepted
+  context: "User, 2026-11-16 ('what should be the strategy for calibrating the live strategies, just back test them? I think fade overnight is not having positive results lately'; 'ok go ahead' to: pause only when results break the backtest's bad cases, re-validate monthly, never re-tune on recent weeks). fade-roll-overnight's year backtest (ROLL_DUMP of backtest_rolling_levels, Globex 02:00-08:30, N16, 48t/1R, 2 ticks cost, 53 weeks): +$42/week mean, sd $185, 23 losing weeks, at most 5 in a row, max drawdown -$1,162.50. Forward: live +$295 on 27 closed trades since 10-26, shadow week of 11-09 -$81 - inside the backtest's range. Limits in bilore-ml/config/trading_rules.toml [pause_limits.<slug>] (max_drawdown_usd, max_losing_weeks), read each summary; fade-roll-overnight: 1200 and 6, just past the backtest's worst. The record is the strategy's resolved shadow trades (won, lost, expired, pnl_dollars) in order: drawdown = the running total minus its peak now; losing weeks = the trailing run of Monday-based weeks (by session_date) with a negative total. The summary only advises (bilore disable <slug>); it never disables."
+  consequences: "+ a losing week no longer reads as a broken strategy, and a real break is called the same day. + the limits sit next to the evidence that set them. - shadow, not live, fills: a touch-only target counts as a win in shadow (#63, 11-11), so the shadow record is slightly optimistic. - advisory: the user still decides."
+}
+
+spec MON-029 {
+  requirement MON-029-R1 (EARS) {
+    text: "WHEN trading_rules.toml has [pause_limits.<slug>] tables THEN each SHALL give that strategy a max drawdown in dollars and a max number of losing weeks in a row; a table missing either, or a non-positive value, SHALL be an error"
+    layers: [unit]
+    scenarios: [pause_limits_are_read_per_strategy]
+  }
+  requirement MON-029-R2 (EARS) {
+    text: "WHEN a strategy with limits is checked THEN its drawdown SHALL be the running total of its resolved shadow trades minus the peak, its losing weeks the trailing run of negative Monday-based weeks, and it SHALL be broken when the drawdown reaches the limit or the run reaches the limit"
+    layers: [unit]
+    scenarios: [drawdown_and_losing_weeks_are_measured_from_the_record]
+  }
+  requirement MON-029-R3 (EARS) {
+    text: "WHEN the daily summary is built and any strategy has limits THEN a Pause limits section SHALL list each one's drawdown and losing weeks against its limits, ok or a pause advice naming bilore disable <slug>"
+    layers: [unit]
+    scenarios: [the_summary_section_advises_a_pause]
+  }
+  scenario pause_limits_are_read_per_strategy {
+    given: "[pause_limits.fade-roll-overnight] max_drawdown_usd = 1200, max_losing_weeks = 6; a file without the section; a table with max_losing_weeks = 0"
+    when: "read_limits parses them"
+    then: "fade-roll-overnight 1200 / 6; none; an error"
+    # delegates: pause_limits::tests::pause_limits_are_read_per_strategy
+  }
+  scenario drawdown_and_losing_weeks_are_measured_from_the_record {
+    given: "trades up to a +$300 peak, then -$200, across weeks ending in two negative weeks"
+    when: "status runs with limits 250 / 3 and 150 / 2"
+    then: "drawdown -$200 and 2 losing weeks: within 250 / 3; broken at 150 / 2"
+    # delegates: pause_limits::tests::drawdown_and_losing_weeks_are_measured_from_the_record
+  }
+  scenario the_summary_section_advises_a_pause {
+    given: "one strategy within its limits and one past them"
+    when: "section renders"
+    then: "the first reads ok; the second reads PAUSE with 'bilore disable <slug>' and re-validate"
+    # delegates: pause_limits::tests::the_summary_section_advises_a_pause
+  }
+}

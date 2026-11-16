@@ -1784,6 +1784,19 @@ async fn send_daily_summary(
         }
         Err(e) => tracing::warn!("daily summary for {day}: shadow vs paper/live section skipped — {e}"),
     }
+    // MON-029: pause limits against the backtest's worst case. A read error
+    // drops only this section, and says so.
+    match pause_statuses(pool).await {
+        Ok(statuses) => {
+            if let Some(section) = bilore_monitor::pause_limits::section(&statuses) {
+                msg.push_str(&section);
+            }
+        }
+        Err(e) => {
+            tracing::warn!("daily summary for {day}: pause limits skipped — {e}");
+            msg.push_str(&format!("\n<b>Pause limits</b>: not checked — {e}\n"));
+        }
+    }
     notify(http, bot_token, chat_id, &msg).await;
 }
 
@@ -1824,6 +1837,17 @@ async fn try_wide_signal(
 
 /// MON-021: the NATS client order intents go out on (set at startup).
 static EXEC_NATS: std::sync::OnceLock<async_nats::Client> = std::sync::OnceLock::new();
+
+/// MON-029: each `[pause_limits.<slug>]` strategy checked against its record.
+async fn pause_statuses(pool: &PgPool) -> std::result::Result<Vec<bilore_monitor::pause_limits::Status>, String> {
+    let text = std::fs::read_to_string(trading_rules_path()).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for (slug, limit) in bilore_monitor::pause_limits::read_limits(&text)? {
+        let record = db::fetch_pause_record(pool, &slug).await.map_err(|e| e.to_string())?;
+        out.push(bilore_monitor::pause_limits::status(&slug, &record, limit));
+    }
+    Ok(out)
+}
 
 fn trading_rules_path() -> std::path::PathBuf {
     std::env::var("BILORE_TRADING_RULES").map(Into::into).unwrap_or_else(|_| {

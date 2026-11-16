@@ -615,3 +615,16 @@ def a_new_reference_or_a_jump_cancels_a_pending_setup():
 
 def a_restart_restores_the_used_directions():
     _delegate('half_back::tests::a_restart_restores_the_used_directions')
+
+
+# --- MON-029 (pause limits in the daily summary, 2026-11-16) ------------------
+def pause_limits_are_read_per_strategy():
+    _delegate('pause_limits::tests::pause_limits_are_read_per_strategy')
+
+
+def drawdown_and_losing_weeks_are_measured_from_the_record():
+    _delegate('pause_limits::tests::drawdown_and_losing_weeks_are_measured_from_the_record')
+
+
+def the_summary_section_advises_a_pause():
+    _delegate('pause_limits::tests::the_summary_section_advises_a_pause')
