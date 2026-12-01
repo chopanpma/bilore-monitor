@@ -628,3 +628,20 @@ def drawdown_and_losing_weeks_are_measured_from_the_record():
 
 def the_summary_section_advises_a_pause():
     _delegate('pause_limits::tests::the_summary_section_advises_a_pause')
+
+
+# --- MON-030 (burst alert for manual trading, 2026-12-01) ---
+def a_five_point_burst_pulled_back_a_point_alerts_the_fade():
+    _delegate('burst_alert::tests::a_five_point_burst_pulled_back_a_point_alerts_the_fade')
+
+
+def the_burst_alert_counts_its_green_lights():
+    _delegate('burst_alert::tests::the_burst_alert_counts_its_green_lights')
+
+
+def the_burst_alert_rests_ten_minutes():
+    _delegate('burst_alert::tests::the_burst_alert_rests_ten_minutes')
+
+
+def the_burst_alert_message_names_the_fade_and_the_lights():
+    _delegate('burst_alert::tests::the_burst_alert_message_names_the_fade_and_the_lights')

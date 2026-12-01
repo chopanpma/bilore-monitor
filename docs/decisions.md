@@ -746,3 +746,52 @@ sequenceDiagram
 | a_new_reference_or_a_jump_cancels_a_pending_setup | MON-028-R3 | unit | Given a pending short keyed by reference A, zone 7709.25-7709.75; and the same trade entered, when reference B appears, or price trades 7709.00 under A, then cancels is true for the pending one in both cases and cancel marks it invalidated; false for the entered one. |
 | a_restart_restores_the_used_directions | MON-028-R3 | unit | Given today's rows: a short armed at 09:47 CT and a long at 10:02 CT, when used_from_signals runs, then (09:00 key, Short) and (09:30 key, Long) — each keyed by the period completed before its arm time. |
 
+## MON-029 — Pause limits: the daily summary checks each strategy with limits against its backtest's own worst case — drawdown from the peak and losing weeks in a row — and says when to pause it
+
+**Status:** accepted
+
+**Context:** User, 2026-11-16 ('what should be the strategy for calibrating the live strategies, just back test them? I think fade overnight is not having positive results lately'; 'ok go ahead' to: pause only when results break the backtest's bad cases, re-validate monthly, never re-tune on recent weeks). fade-roll-overnight's year backtest (ROLL_DUMP of backtest_rolling_levels, Globex 02:00-08:30, N16, 48t/1R, 2 ticks cost, 53 weeks): +$42/week mean, sd $185, 23 losing weeks, at most 5 in a row, max drawdown -$1,162.50. Forward: live +$295 on 27 closed trades since 10-26, shadow week of 11-09 -$81 - inside the backtest's range. Limits in bilore-ml/config/trading_rules.toml [pause_limits.<slug>] (max_drawdown_usd, max_losing_weeks), read each summary; fade-roll-overnight: 1200 and 6, just past the backtest's worst. The record is the strategy's resolved shadow trades (won, lost, expired, pnl_dollars) in order: drawdown = the running total minus its peak now; losing weeks = the trailing run of Monday-based weeks (by session_date) with a negative total. The summary only advises (bilore disable <slug>); it never disables.
+
+**Consequences:** + a losing week no longer reads as a broken strategy, and a real break is called the same day. + the limits sit next to the evidence that set them. - shadow, not live, fills: a touch-only target counts as a win in shadow (#63, 11-11), so the shadow record is slightly optimistic. - advisory: the user still decides.
+
+### Requirements
+
+| ID | Requirement |
+| --- | --- |
+| MON-029-R1 | WHEN trading_rules.toml has [pause_limits.<slug>] tables THEN each SHALL give that strategy a max drawdown in dollars and a max number of losing weeks in a row; a table missing either, or a non-positive value, SHALL be an error |
+| MON-029-R2 | WHEN a strategy with limits is checked THEN its drawdown SHALL be the running total of its resolved shadow trades minus the peak, its losing weeks the trailing run of negative Monday-based weeks, and it SHALL be broken when the drawdown reaches the limit or the run reaches the limit |
+| MON-029-R3 | WHEN the daily summary is built and any strategy has limits THEN a Pause limits section SHALL list each one's drawdown and losing weeks against its limits, ok or a pause advice naming bilore disable <slug> |
+
+### Scenarios
+
+| ID | Requirement | Layer | Scenario |
+| --- | --- | --- | --- |
+| pause_limits_are_read_per_strategy | MON-029-R1 | unit | Given [pause_limits.fade-roll-overnight] max_drawdown_usd = 1200, max_losing_weeks = 6; a file without the section; a table with max_losing_weeks = 0, when read_limits parses them, then fade-roll-overnight 1200 / 6; none; an error. |
+| drawdown_and_losing_weeks_are_measured_from_the_record | MON-029-R2 | unit | Given trades up to a +$300 peak, then -$200, across weeks ending in two negative weeks, when status runs with limits 250 / 3 and 150 / 2, then drawdown -$200 and 2 losing weeks: within 250 / 3; broken at 150 / 2. |
+| the_summary_section_advises_a_pause | MON-029-R3 | unit | Given one strategy within its limits and one past them, when section renders, then the first reads ok; the second reads PAUSE with 'bilore disable <slug>' and re-validate. |
+
+## MON-030 — Burst alert for manual trading: a Telegram message when the 5-minute move is 5+ pt and price has pulled back 1+ pt from its extreme, naming the fade and how many of the pre-trade lights are green
+
+**Status:** accepted
+
+**Context:** User, 2026-12-01: 'send a telegram message when there is all green in the indicators', then 'the most important is burst >5 and noise <5, and then how many of the other indicators are in green'. Different from the value-area alert (MON-011: price outside the developing value area, normal profile shape, 2 of 3 factors): over 2026-10-08..11-27 only 10 of 122 burst moments came within 5 minutes of a value-area alert. Checked on the user's 612 trades Apr-Nov 27 (the 11-24 +$2,615 outlier out) before building: strict all green (Noise < 2 with a burst) happened once in 54 days. Noise < 5 cut the user's best group (bursts 5+ at Noise 5+: 71%, +$3,339, n=42), so Noise is a light, not a condition. Fading a 5+ pt burst 1+ pt off its extreme was the user's most consistent group: 67%, +$1,935 (n=36) Apr-Sep 14 and 69%, +$1,901 (n=29) Sep 15-Nov 27. Taken mechanically, the same entries lost in every period of the 2026-11-27 study (bilore-ml-rs docs/findings/2026-11-27-rule-search.md): the alert asks the user to look, it doesn't trade. On recorded ticks Sep-Nov it would have fired about 22 times a trading day with the 10-minute rest.
+
+**Consequences:** + the user's best setup reaches the phone without the cockpit open; the lights say what else agrees. - about one message an hour around the clock; the green count is not itself tested as an edge (n too small per count).
+
+### Requirements
+
+| ID | Requirement |
+| --- | --- |
+| MON-030-R1 | WHEN the tape metrics show a 5-minute move of at least 5 pt and price at least 1 pt back from that move's 5-minute extreme THEN a burst alert SHALL name the fade (Short after a move up, Long after a move down), and no alert SHALL exist otherwise |
+| MON-030-R2 | WHEN a burst alert is built THEN it SHALL carry five lights for the fade — Active tape, Noise under 2 pt/min, not fading a 15+ pt hour, no absorption against the fade, no release window — and count the green ones |
+| MON-030-R3 | WHEN a burst alert is due THEN it SHALL be sent at most once per 10 minutes per symbol, from live ticks only, with the burst, the fade, the distance from the extreme, the green count, each light and the user's record |
+
+### Scenarios
+
+| ID | Requirement | Layer | Scenario |
+| --- | --- | --- | --- |
+| a_five_point_burst_pulled_back_a_point_alerts_the_fade | MON-030-R1 | unit | Given metrics with a +6.50 burst 1.50 off the high, the same 0.50 off, a +4.50 burst 2 off, and a -7 burst 1 off the low, when burst_alert::evaluate runs, then Short for the first, none for the next two, Long for the last. |
+| the_burst_alert_counts_its_green_lights | MON-030-R2 | unit | Given a short fade with an Active tape, Noise 3.25, a 20-pt hour up being faded, buying flow (not against a short) and no release; then Quiet, Noise 1.50, a 5-pt hour, a release window, when burst_alert::evaluate runs, then 3 of 5 green (Active, absorption, no release), then 3 of 5 (Noise, hour, absorption). |
+| the_burst_alert_rests_ten_minutes | MON-030-R3 | unit | Given an alert sent at 09:00, when the throttle is asked at 09:05, 09:09:59 and 09:10, then no, no, yes. |
+| the_burst_alert_message_names_the_fade_and_the_lights | MON-030-R3 | unit | Given a +6.50 burst, last 7756.50, 1.50 off the 7758 high, Noise 3.25 and a 20-pt hour being faded (3 of 5 green), when burst_alert::message runs, then the symbol, 'Burst ↑ +6.50 pt in 5 min', 'fade = SHORT', '1.50 pt off the high 7758.00', '3 of 5 green', one line per light and the 68%, n=65 record. |
+

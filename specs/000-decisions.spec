@@ -1454,3 +1454,51 @@ spec MON-029 {
     # delegates: pause_limits::tests::the_summary_section_advises_a_pause
   }
 }
+
+decision MON-030 "Burst alert for manual trading: a Telegram message when the 5-minute move is 5+ pt and price has pulled back 1+ pt from its extreme, naming the fade and how many of the pre-trade lights are green" {
+  status: accepted
+  context: "User, 2026-12-01: 'send a telegram message when there is all green in the indicators', then 'the most important is burst >5 and noise <5, and then how many of the other indicators are in green'. Different from the value-area alert (MON-011: price outside the developing value area, normal profile shape, 2 of 3 factors): over 2026-10-08..11-27 only 10 of 122 burst moments came within 5 minutes of a value-area alert. Checked on the user's 612 trades Apr-Nov 27 (the 11-24 +$2,615 outlier out) before building: strict all green (Noise < 2 with a burst) happened once in 54 days. Noise < 5 cut the user's best group (bursts 5+ at Noise 5+: 71%, +$3,339, n=42), so Noise is a light, not a condition. Fading a 5+ pt burst 1+ pt off its extreme was the user's most consistent group: 67%, +$1,935 (n=36) Apr-Sep 14 and 69%, +$1,901 (n=29) Sep 15-Nov 27. Taken mechanically, the same entries lost in every period of the 2026-11-27 study (bilore-ml-rs docs/findings/2026-11-27-rule-search.md): the alert asks the user to look, it doesn't trade. On recorded ticks Sep-Nov it would have fired about 22 times a trading day with the 10-minute rest."
+  consequences: "+ the user's best setup reaches the phone without the cockpit open; the lights say what else agrees. - about one message an hour around the clock; the green count is not itself tested as an edge (n too small per count)."
+}
+
+spec MON-030 {
+  requirement MON-030-R1 (EARS) {
+    text: "WHEN the tape metrics show a 5-minute move of at least 5 pt and price at least 1 pt back from that move's 5-minute extreme THEN a burst alert SHALL name the fade (Short after a move up, Long after a move down), and no alert SHALL exist otherwise"
+    layers: [unit]
+    scenarios: [a_five_point_burst_pulled_back_a_point_alerts_the_fade]
+  }
+  requirement MON-030-R2 (EARS) {
+    text: "WHEN a burst alert is built THEN it SHALL carry five lights for the fade — Active tape, Noise under 2 pt/min, not fading a 15+ pt hour, no absorption against the fade, no release window — and count the green ones"
+    layers: [unit]
+    scenarios: [the_burst_alert_counts_its_green_lights]
+  }
+  requirement MON-030-R3 (EARS) {
+    text: "WHEN a burst alert is due THEN it SHALL be sent at most once per 10 minutes per symbol, from live ticks only, with the burst, the fade, the distance from the extreme, the green count, each light and the user's record"
+    layers: [unit]
+    scenarios: [the_burst_alert_rests_ten_minutes, the_burst_alert_message_names_the_fade_and_the_lights]
+  }
+  scenario a_five_point_burst_pulled_back_a_point_alerts_the_fade {
+    given: "metrics with a +6.50 burst 1.50 off the high, the same 0.50 off, a +4.50 burst 2 off, and a -7 burst 1 off the low"
+    when: "burst_alert::evaluate runs"
+    then: "Short for the first, none for the next two, Long for the last"
+    # delegates: burst_alert::tests::a_five_point_burst_pulled_back_a_point_alerts_the_fade
+  }
+  scenario the_burst_alert_counts_its_green_lights {
+    given: "a short fade with an Active tape, Noise 3.25, a 20-pt hour up being faded, buying flow (not against a short) and no release; then Quiet, Noise 1.50, a 5-pt hour, a release window"
+    when: "burst_alert::evaluate runs"
+    then: "3 of 5 green (Active, absorption, no release), then 3 of 5 (Noise, hour, absorption)"
+    # delegates: burst_alert::tests::the_burst_alert_counts_its_green_lights
+  }
+  scenario the_burst_alert_rests_ten_minutes {
+    given: "an alert sent at 09:00"
+    when: "the throttle is asked at 09:05, 09:09:59 and 09:10"
+    then: "no, no, yes"
+    # delegates: burst_alert::tests::the_burst_alert_rests_ten_minutes
+  }
+  scenario the_burst_alert_message_names_the_fade_and_the_lights {
+    given: "a +6.50 burst, last 7756.50, 1.50 off the 7758 high, Noise 3.25 and a 20-pt hour being faded (3 of 5 green)"
+    when: "burst_alert::message runs"
+    then: "the symbol, 'Burst ↑ +6.50 pt in 5 min', 'fade = SHORT', '1.50 pt off the high 7758.00', '3 of 5 green', one line per light and the 68%, n=65 record"
+    # delegates: burst_alert::tests::the_burst_alert_message_names_the_fade_and_the_lights
+  }
+}

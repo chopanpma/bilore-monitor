@@ -59,7 +59,7 @@ use bilore_core::volatility::{Baseline, Release, CALENDAR_UNAVAILABLE};
 use bilore_monitor::feed_watch::{FeedNotice, FeedWatch};
 use bilore_monitor::va_alert;
 use bilore_monitor::vol_gate::{Notice, VolGate};
-use bilore_monitor::{daily_summary, db, exec, globex, half_back, levels, priorpoc, profile_fade, sound, telegram, wide};
+use bilore_monitor::{burst_alert, daily_summary, db, exec, globex, half_back, levels, priorpoc, profile_fade, sound, telegram, wide};
 use bilore_ml_rs::half_back::RefRange;
 use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, Utc};
 use chrono_tz::America::Chicago;
@@ -403,6 +403,19 @@ struct PerSymbolState {
     va_fade_mark: Option<Decimal>,
     /// MON-028 half-back-rth (RTH, last 4 periods' half-back).
     hb: HbSlot,
+    /// MON-030 burst alert (manual trading).
+    burst: BurstState,
+}
+
+/// MON-030: the last hour of tick-rule classified ticks (the replay
+/// included, so a restart rebuilds it), the last second checked and the
+/// 10-minute rest between alerts.
+#[derive(Default)]
+struct BurstState {
+    ticks: std::collections::VecDeque<bilore_core::order_flow::SignedTick>,
+    classifier: bilore_core::order_flow::TickRuleClassifier,
+    last_sec: i64,
+    throttle: burst_alert::Throttle,
 }
 
 /// Everything MON-011 tracks for the current RTH or Globex session: the
@@ -818,6 +831,7 @@ async fn init_symbol_state(pool: &PgPool, symbol: &str, bridge_from: Option<&str
         va_fade_session,
         va_fade_mark: None,
         hb,
+        burst: BurstState::default(),
         wide,
         priorpoc,
         priorpoc_prior: fetch_prior_rth_pct(pool, symbol, today_ct, priorpoc::VA_PCT).await?,
@@ -1276,6 +1290,29 @@ async fn main() -> Result<()> {
                                 {
                                     try_va_fade_signal(&pool, symbol, &alert, state).await;
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // MON-030 burst alert: every tick feeds the last hour; live
+                // ticks are checked once a second.
+                {
+                    use bilore_core::order_flow::{SignedTick, Tick};
+                    let side = state.burst.classifier.classify(tick.price);
+                    state.burst.ticks.push_back(SignedTick { tick: Tick { ts: tick.ts, price: tick.price, size: tick.size }, side });
+                    while state.burst.ticks.front().is_some_and(|t| t.tick.ts < tick.ts - chrono::Duration::minutes(61)) {
+                        state.burst.ticks.pop_front();
+                    }
+                    let sec = tick.ts.timestamp();
+                    if may_signal(tick.ts, state.live_from) && sec != state.burst.last_sec {
+                        state.burst.last_sec = sec;
+                        let m = bilore_core::tape::metrics(state.burst.ticks.make_contiguous(), tick.ts);
+                        let release = state.vol.may_open(tick_ct).err().map(|b| b.to_string());
+                        if let Some(alert) = burst_alert::evaluate(&m, release.as_deref()) {
+                            if state.burst.throttle.allow(tick.ts) {
+                                tracing::info!("{symbol}: burst alert {:+} pt, fade {:?} {} off, {}/{} green", alert.burst, alert.fade, alert.off, alert.greens(), alert.lights.len());
+                                notify(&http, &bot_token, &chat_id, &burst_alert::message(symbol, &alert, tick.price)).await;
                             }
                         }
                     }
